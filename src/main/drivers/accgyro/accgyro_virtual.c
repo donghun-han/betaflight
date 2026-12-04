@@ -110,6 +110,9 @@ accDev_t *virtualAccDev;
 static void virtualAccInit(accDev_t *acc)
 {
     virtualAccDev = acc;
+#if ENABLE_SIMULATOR
+    acc->acc_1G = 512 * 4; // 16 g scale, as the IMUs of real flight controllers
+#endif
 #if ENABLE_SIMULATOR_MULTITHREAD
     if (pthread_mutex_init(&acc->lock, NULL) != 0) {
         printf("Create acc lock error!\n");

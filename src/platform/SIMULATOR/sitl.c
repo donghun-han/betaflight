@@ -50,6 +50,7 @@
 #include "drivers/timer.h"
 #include "timer_def.h"
 
+#include "drivers/accgyro/accgyro.h"
 #include "drivers/accgyro/accgyro_virtual.h"
 #include "drivers/barometer/barometer_virtual.h"
 #include "drivers/compass/compass_virtual.h"
@@ -270,8 +271,9 @@ int lockMainPID(void)
 }
 
 #define RAD2DEG (180.0 / M_PI)
-#define ACC_SCALE (256 / 9.80665)
-#define GYRO_SCALE (16.4)
+#define GRAVITY_MSS 9.80665
+// LSB per deg/s of the virtual gyro: the inverse of the scale virtualGyroDetect() sets
+#define GYRO_SCALE ((double)(1.0f / GYRO_SCALE_2000DPS))
 
 static void sendMotorUpdate(void)
 {
@@ -302,9 +304,11 @@ static void updateState(const fdm_packet* pkt)
     // See sitlAccBodyFromSim() for the frame conversion.
     double accX, accY, accZ;
     sitlAccBodyFromSim(pkt->imu_linear_acceleration_xyz, ENABLE_GAZEBO_BRIDGE, &accX, &accY, &accZ);
-    x = constrain(accX * ACC_SCALE, -32767, 32767);
-    y = constrain(accY * ACC_SCALE, -32767, 32767);
-    z = constrain(accZ * ACC_SCALE, -32767, 32767);
+    // LSB per m/s^2 of the virtual accelerometer (acc_1G set by virtualAccInit())
+    const double accScale = virtualAccDev->acc_1G / GRAVITY_MSS;
+    x = constrain(accX * accScale, -32767, 32767);
+    y = constrain(accY * accScale, -32767, 32767);
+    z = constrain(accZ * accScale, -32767, 32767);
     virtualAccSet(virtualAccDev, x, y, z);
 
     // Map simulator IMU angular velocity (FRD sensor frame) onto Betaflight gyro
