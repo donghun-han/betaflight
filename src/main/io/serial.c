@@ -40,6 +40,7 @@
 #endif
 
 #if ENABLE_SIMULATOR
+#include "drivers/serial_pty.h"
 #include "drivers/serial_tcp.h"
 #endif
 
@@ -546,8 +547,12 @@ serialPort_t *openSerialPort(
     case SERIALTYPE_LPUART:
     case SERIALTYPE_PIOUART:
 #if ENABLE_SIMULATOR
-        // emulate serial ports over TCP
-        serialPort = serTcpOpen(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
+        // emulate serial ports over pseudo terminals (--pty) or TCP
+        if (serPtyIsEnabled()) {
+            serialPort = serPtyOpen(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
+        } else {
+            serialPort = serTcpOpen(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
+        }
 #else
         serialPort = uartOpen(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
 #endif

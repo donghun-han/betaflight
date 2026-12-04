@@ -7,8 +7,10 @@ TARGET_SRC = \
             drivers/barometer/barometer_virtual.c \
             drivers/compass/compass_virtual.c \
             drivers/serial_tcp.c \
+            drivers/serial_pty.c \
             io/gps_virtual.c \
             blackbox/blackbox_virtual.c
 
 SIZE_OPTIMISED_SRC += \
-            drivers/serial_tcp.c
+            drivers/serial_tcp.c \
+            drivers/serial_pty.c

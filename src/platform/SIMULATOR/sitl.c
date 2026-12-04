@@ -37,6 +37,7 @@
 #include "drivers/dma.h"
 #include "drivers/motor_impl.h"
 #include "drivers/serial.h"
+#include "drivers/serial_pty.h"
 #include "drivers/serial_tcp.h"
 #include "drivers/system.h"
 #include "drivers/time.h"
@@ -219,6 +220,7 @@ int targetParseArgs(int argc, char * argv[])
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
             printf("  --gpx              Write GPS track to sitl_track.gpx\n");
+            printf("  --pty              Serve UARTn on a pseudo terminal linked at /tmp/ttySITLn instead of TCP port 5760+n\n");
             printf("  --help, -h         Show this help message\n");
             exit(0);
 #ifdef CONFIG_IN_FILE
@@ -230,6 +232,8 @@ int targetParseArgs(int argc, char * argv[])
             simulator_ip[sizeof(simulator_ip) - 1] = '\0';
         } else if (strcmp(argv[i], "--gpx") == 0) {
             gpxEnabled = true;
+        } else if (strcmp(argv[i], "--pty") == 0) {
+            serPtySetEnabled(true);
         } else {
             fprintf(stderr, "[SITL] Unknown argument: %s (use --help for usage)\n", argv[i]);
             exit(1);
