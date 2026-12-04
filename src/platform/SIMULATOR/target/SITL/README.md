@@ -43,5 +43,21 @@ gazebo	->	betaflight	`udp://127.0.0.1:9003`
 
 UARTx will bind on `tcp://127.0.0.1:576x` when port been open.
 
+### serial ports on pseudo terminals (`--pty`)
+Clients that only speak to a serial port (e.g. MSP libraries, ROS drivers) can not use the TCP ports.
+Start SITL with `--pty` to serve each UART on a pseudo terminal instead:
+
+```
+./obj/main/betaflight_SITL.elf --pty
+```
+
+UARTx is then opened on `/dev/pts/N` and linked at `/tmp/ttySITLx` (e.g. MSP on UART1 at `/tmp/ttySITL1`).
+Open it like a serial port; the baud rate is ignored.
+
+- The links are removed when SITL exits normally or on SIGINT/SIGTERM. A link left by a killed (SIGKILL) SITL is replaced on the next start.
+- Data sent while no client has the terminal open is dropped, as on an unconnected UART.
+- Run only one SITL at a time: both would use the same `/tmp/ttySITLx` links and UDP ports.
+- Without `--pty` the UARTs stay on TCP.
+
 `eeprom.bin`, size 8192 Byte, is for config saving.
 size can be changed in `src/platform/SITL/link/SITL.ld` >> `__FLASH_CONFIG_Size`
