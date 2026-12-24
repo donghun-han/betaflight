@@ -76,6 +76,7 @@ typedef struct uartPort_s {
 #ifdef USE_HAL_DRIVER
     // All USARTs can also be used as UART, and we use them only as UART.
     UART_HandleTypeDef Handle;
+    volatile bool txWriteInProgress; // serialBeginWrite through serialEndWrite, read by TC IRQ
 #endif
     USART_TypeDef *USARTx;
     bool txDMAEmpty;

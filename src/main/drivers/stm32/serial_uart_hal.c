@@ -324,7 +324,7 @@ static void handleUsartTxDma(uartPort_t *s)
 
     uartTryStartTxDMA(s);
 
-    if (s->txDMAEmpty && (uart->txPinState != TX_PIN_IGNORE)) {
+    if (s->txDMAEmpty && !s->txWriteInProgress && (uart->txPinState != TX_PIN_IGNORE)) {
         // Switch TX to an input with pullup so it's state can be monitored
         uartTxMonitor(s);
     }
@@ -399,14 +399,16 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
     if ((__HAL_UART_GET_IT(huart, UART_IT_TC) != RESET)) {
         __HAL_UART_CLEAR_IT(huart, UART_CLEAR_TCF);
 
-        // Switch TX to an input with pull-up so it's state can be monitored
-        uartTxMonitor(s);
-
 #ifdef USE_DMA
         if (s->txDMAResource) {
             handleUsartTxDma(s);
-        }
+        } else
 #endif
+        if (!s->txWriteInProgress && s->port.txBufferHead == s->port.txBufferTail) {
+            // A TC interrupt belongs to the last byte on the wire. A new
+            // frame may already be queued or only partially written.
+            uartTxMonitor(s);
+        }
     }
 
     if (

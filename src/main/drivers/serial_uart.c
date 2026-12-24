@@ -303,6 +303,11 @@ static void uartBeginWrite(serialPort_t *instance)
 {
     uartPort_t *uartPort = (uartPort_t *)instance;
 
+#ifdef USE_HAL_DRIVER
+    // Claim TX before checking the pin. A previous transfer can finish
+    // between any two writes of a frame (header, payload, checksum).
+    uartPort->txWriteInProgress = true;
+#endif
     // Check if the TX line is being pulled low by an unpowered peripheral
     if (uartPort->checkUsartTxOutput) {
         uartPort->checkUsartTxOutput(uartPort);
@@ -342,6 +347,9 @@ static void uartEndWrite(serialPort_t *instance)
     uartPort_t *uartPort = (uartPort_t *)instance;
     uartDevice_t *uart = container_of(uartPort, uartDevice_t, port);
 
+#ifdef USE_HAL_DRIVER
+    uartPort->txWriteInProgress = false;
+#endif
     // Check if the TX line is being pulled low by an unpowered peripheral
     if (uart->txPinState == TX_PIN_MONITOR) {
         // TX line is being pulled low, so don't transmit
