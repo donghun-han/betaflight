@@ -2641,6 +2641,8 @@ typedef struct {
 static struct {
     serialPortIdentifier_e port;
     mspDescriptor_t descriptor;
+    bool grouped;
+    uint16_t sequence[2];
     bool timestampImu;
     streamChannel_t channels[ARRAYLEN(streamCommands)];
     uint32_t lastUs;
@@ -2656,7 +2658,7 @@ static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
     }
     const uint8_t enabled = sbufReadU8(src);
     // Mode 1 retains the legacy 18-byte IMU. Mode 2 requires a timestamp source.
-    if (enabled > 2 || (enabled && !targetPidLooptime)
+    if (enabled > 3 || (enabled && !targetPidLooptime)
         || (enabled == 2 && (!gyro.rawSensorDev || !gyro.rawSensorDev->sampleTimeValid))) {
         return MSP_RESULT_ERROR;
     }
@@ -2676,6 +2678,16 @@ static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
             channels[i].divider = 1000000U / step;
         }
     }
+    // Group the existing IMU/motor and RC/analog/status rate slots.
+    if (enabled == 3) {
+        if (channels[0].rate != channels[1].rate || channels[2].rate != channels[3].rate
+            || channels[2].rate != channels[4].rate) {
+            return MSP_RESULT_ERROR;
+        }
+        channels[1].rate = channels[3].rate = channels[4].rate = 0;
+    }
+    stream.grouped = enabled == 3;
+    memset(stream.sequence, 0, sizeof(stream.sequence));
     memcpy(stream.channels, channels, sizeof(channels));
     stream.timestampImu = enabled == 2;
     stream.port = enabled ? port : SERIAL_PORT_NONE;
@@ -2683,6 +2695,62 @@ static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
     stream.lastUs = micros();
     stream.dropped = 0;
     return MSP_RESULT_ACK;
+}
+
+// Both groups use taskMainPidLoop's timestamp, including when due together.
+static void pushPidFrame(bool fast, uint32_t pidUs)
+{
+    uint8_t payload[48]; // slow: 7-byte prefix, count, 18 channels, voltage, armed
+    sbuf_t dst;
+    sbufInit(&dst, payload, ARRAYEND(payload));
+    sbufWriteU8(&dst, 1);
+    sbufWriteU16(&dst, stream.sequence[fast ? 0 : 1]++);
+    sbufWriteU32(&dst, pidUs);
+    if (fast) {
+        for (unsigned i = 0; i < 3; ++i) {
+#ifdef USE_ACC
+            sbufWriteU16(&dst, lrintf(acc.accADC[i]));
+#else
+            sbufWriteU16(&dst, 0);
+#endif
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            sbufWriteU16(&dst, gyroRateDps(i));
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            uint16_t output = 0;
+#ifdef USE_MOTOR
+            if (i < getMotorCount() && motorIsEnabled() && motorIsMotorEnabled(i)) {
+                output = motorConvertToExternal(motor[i]);
+            }
+#endif
+            sbufWriteU16(&dst, output);
+        }
+        uint8_t rpmMask = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            uint16_t rpm = 0;
+#ifdef USE_DSHOT_TELEMETRY
+            if (useDshotTelemetry && i < getMotorCount() && isDshotMotorTelemetryActive(i)) {
+                rpm = constrain(lrintf(getDshotRpm(i)), 0, UINT16_MAX);
+                rpmMask |= 1U << i;
+            }
+#endif
+            sbufWriteU16(&dst, rpm);
+        }
+        sbufWriteU8(&dst, rpmMask);
+    } else {
+        const uint8_t count = MIN(rxRuntimeState.channelCount, 18);
+        sbufWriteU8(&dst, count);
+        for (unsigned i = 0; i < count; ++i) {
+            sbufWriteU16(&dst, rcData[i]);
+        }
+        sbufWriteU16(&dst, getBatteryVoltage());
+        sbufWriteU8(&dst, ARMING_FLAG(ARMED) ? 1 : 0);
+    }
+    if (mspSerialPush(stream.port, fast ? MSP2_BETAFLIGHT_PID_FAST : MSP2_BETAFLIGHT_PID_SLOW,
+                      payload, sbufPtr(&dst) - payload, MSP_DIRECTION_REPLY, MSP_V2_NATIVE) <= 0) {
+        stream.dropped++;
+    }
 }
 
 void mspStreamUpdate(uint32_t nowUs)
@@ -2709,6 +2777,11 @@ void mspStreamUpdate(uint32_t nowUs)
                 continue;
             }
             channel->phase %= 1000000U;
+        }
+
+        if (stream.grouped) {
+            pushPidFrame(streamCommands[i] == MSP_RAW_IMU, nowUs);
+            continue;
         }
 
         // Largest payloads here are RC (up to 18 channels) and STATUS (<=39 bytes).

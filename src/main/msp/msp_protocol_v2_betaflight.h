@@ -33,6 +33,8 @@
 // Local extension. Telemetry still uses standard MSPv1 replies.
 #define MSP2_BETAFLIGHT_SET_STREAM_CONFIG  0x30F0
 #define MSP2_BETAFLIGHT_CLOCK_SYNC         0x30F2
+#define MSP2_BETAFLIGHT_PID_FAST           0x30F3
+#define MSP2_BETAFLIGHT_PID_SLOW           0x30F4
 
 // MSP2_SET_TEXT and MSP2_GET_TEXT variable types
 #define MSP2TEXT_PILOT_NAME                      1
