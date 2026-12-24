@@ -4457,7 +4457,18 @@ mspResult_e mspFcProcessCommand(mspDescriptor_t srcDesc, mspPacket_t *cmd, mspPa
     // initialize reply by default
     reply->cmd = cmd->cmd;
 
-    if (mspCommonProcessOutCommand(cmdMSP, dst, mspPostProcessFn)) {
+    if (cmdMSP == MSP2_BETAFLIGHT_CLOCK_SYNC) {
+        // Software timestamps bracket command handling, not UART interrupts.
+        // Both directions use 12 bytes to balance wire time.
+        const uint32_t rxUs = micros();
+        if (sbufBytesRemaining(src) != 12) {
+            ret = MSP_RESULT_ERROR;
+        } else {
+            sbufWriteU32(dst, sbufReadU32(src)); // request sequence
+            sbufWriteU32(dst, rxUs);
+            sbufWriteU32(dst, micros());
+        }
+    } else if (mspCommonProcessOutCommand(cmdMSP, dst, mspPostProcessFn)) {
         ret = MSP_RESULT_ACK;
     } else if (mspProcessOutCommand(srcDesc, cmdMSP, dst)) {
         ret = MSP_RESULT_ACK;
