@@ -478,6 +478,7 @@ FAST_CODE void gyroFiltering(timeUs_t currentTimeUs)
     } else {
         filterGyroDebug();
     }
+    gyro.filteredSampleUs = gyro.rawSensorDev->sampleUs;
 
 #ifdef USE_DYN_NOTCH_FILTER
     if (isDynNotchActive()) {

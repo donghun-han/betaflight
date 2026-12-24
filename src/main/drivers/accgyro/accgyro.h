@@ -113,6 +113,10 @@ typedef struct gyroDev_s {
     gyroModeSPI_e gyroModeSPI;
     uint32_t detectedEXTI;
     uint32_t gyroLastEXTI;
+    volatile uint32_t transferStartUs;
+    volatile uint32_t completedSampleUs;
+    uint32_t sampleUs;
+    bool sampleTimeValid;
     uint32_t gyroSyncEXTI;
     int32_t gyroShortPeriod;
     int32_t gyroDmaMaxDuration;

@@ -2641,6 +2641,7 @@ typedef struct {
 static struct {
     serialPortIdentifier_e port;
     mspDescriptor_t descriptor;
+    bool timestampImu;
     streamChannel_t channels[ARRAYLEN(streamCommands)];
     uint32_t lastUs;
     uint32_t dropped;
@@ -2654,7 +2655,9 @@ static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
         return MSP_RESULT_ERROR;
     }
     const uint8_t enabled = sbufReadU8(src);
-    if (enabled > 1 || (enabled && !targetPidLooptime)) {
+    // Mode 1 retains the legacy 18-byte IMU. Mode 2 requires a timestamp source.
+    if (enabled > 2 || (enabled && !targetPidLooptime)
+        || (enabled == 2 && (!gyro.rawSensorDev || !gyro.rawSensorDev->sampleTimeValid))) {
         return MSP_RESULT_ERROR;
     }
     // Validate the entire request before replacing a running schedule.
@@ -2674,6 +2677,7 @@ static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
         }
     }
     memcpy(stream.channels, channels, sizeof(channels));
+    stream.timestampImu = enabled == 2;
     stream.port = enabled ? port : SERIAL_PORT_NONE;
     stream.descriptor = descriptor;
     stream.lastUs = micros();
@@ -2715,6 +2719,9 @@ void mspStreamUpdate(uint32_t nowUs)
         const bool encoded = cmd == MSP_ANALOG
             ? mspCommonProcessOutCommand(cmd, &dst, NULL)
             : mspProcessOutCommand(stream.descriptor, cmd, &dst);
+        if (encoded && stream.timestampImu && cmd == MSP_RAW_IMU) {
+            sbufWriteU32(&dst, gyro.filteredSampleUs);
+        }
         if (!encoded || mspSerialPush(stream.port, cmd, payload, sbufPtr(&dst) - payload,
                                       MSP_DIRECTION_REPLY, MSP_V1) <= 0) {
             stream.dropped++;
