@@ -39,6 +39,55 @@
 
 #include "acceleration.h"
 
+#if defined(USE_RPM_FILTER) && defined(USE_DSHOT_TELEMETRY)
+#include "common/maths.h"
+#include "drivers/dshot.h"
+#include "flight/mixer.h"
+
+// One fundamental per motor. The accelerometer and gyro run at different rates.
+static void applyAccRpmNotches(void)
+{
+    static biquadFilter_t filters[MAX_SUPPORTED_MOTORS][XYZ_AXIS_COUNT];
+    const float minHz = 60.0f;
+    const float fadeHz = 50.0f;
+    const float maxHz = 0.48f * acc.sampleRateHz;
+    if (!useDshotTelemetry || maxHz <= minHz) {
+        return;
+    }
+
+    const uint32_t periodUs = lrintf(1e6f / acc.sampleRateHz);
+    for (int motor = 0; motor < getMotorCount(); ++motor) {
+        const float hz = isDshotMotorTelemetryActive(motor) ? getMotorFrequencyHz(motor) : 0.0f;
+        biquadFilter_t *notch = filters[motor];
+        if (!(hz > minHz && hz < maxHz)) {
+            notch[0].weight = 0.0f;
+            continue;
+        }
+
+        // Share coefficients across axes, keeping independent DF1 histories.
+        const bool prime = notch[0].weight == 0.0f;
+        const float weight = MIN(1.0f, (hz - minHz) / fadeHz);
+        biquadFilterUpdate(notch, hz, periodUs, 5.0f, FILTER_NOTCH, weight);
+        for (int axis = 0; axis < XYZ_AXIS_COUNT; ++axis) {
+            biquadFilter_t *f = &notch[axis];
+            if (axis != 0) {
+                f->b0 = notch->b0;
+                f->b1 = notch->b1;
+                f->b2 = notch->b2;
+                f->a1 = notch->a1;
+                f->a2 = notch->a2;
+                f->weight = weight;
+            }
+            if (prime) {
+                // Avoid a step in the gravity component when RPM becomes available.
+                f->x1 = f->x2 = f->y1 = f->y2 = acc.accADC[axis];
+            }
+            acc.accADC[axis] = biquadFilterApplyDF1Weighted(f, acc.accADC[axis]);
+        }
+    }
+}
+#endif
+
 FAST_DATA_ZERO_INIT acc_t acc;                       // acc access functions
 
 static void applyAccelerationTrims(const flightDynamicsTrims_t *accelerationTrims)
@@ -77,6 +126,10 @@ void accUpdate(timeUs_t currentTimeUs)
     }
 
     applyAccelerationTrims(accelerationRuntime.accelerationTrims);
+
+#if defined(USE_RPM_FILTER) && defined(USE_DSHOT_TELEMETRY)
+    applyAccRpmNotches();
+#endif
 
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         const float val = acc.accADC[axis];
