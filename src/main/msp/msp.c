@@ -2630,12 +2630,106 @@ static void mspFcDataFlashReadCommand(sbuf_t *dst, sbuf_t *src)
 }
 #endif
 
+// Wire order: enable (u8), then five little-endian rates in Hz (u16).
+static const uint8_t streamCommands[] = { MSP_RAW_IMU, MSP_MOTOR, MSP_RC, MSP_ANALOG, MSP_STATUS };
+typedef struct {
+    uint16_t rate;
+    uint16_t divider;
+    uint32_t phase;
+} streamChannel_t;
+
+static struct {
+    serialPortIdentifier_e port;
+    mspDescriptor_t descriptor;
+    streamChannel_t channels[ARRAYLEN(streamCommands)];
+    uint32_t lastUs;
+    uint32_t dropped;
+} stream = { .port = SERIAL_PORT_NONE };
+
+static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
+{
+    const serialPortIdentifier_e port = mspSerialUartForDescriptor(descriptor);
+    if (port == SERIAL_PORT_NONE || sbufBytesRemaining(src) != 1 + 2 * ARRAYLEN(streamCommands)
+        || (stream.port != SERIAL_PORT_NONE && stream.port != port)) {
+        return MSP_RESULT_ERROR;
+    }
+    const uint8_t enabled = sbufReadU8(src);
+    if (enabled > 1 || (enabled && !targetPidLooptime)) {
+        return MSP_RESULT_ERROR;
+    }
+    // Validate the entire request before replacing a running schedule.
+    streamChannel_t channels[ARRAYLEN(streamCommands)] = {0};
+    for (unsigned i = 0; i < ARRAYLEN(streamCommands); ++i) {
+        const uint16_t rate = sbufReadU16(src);
+        if (!enabled || !rate) {
+            continue;
+        }
+        if (rate > 1000 || rate * targetPidLooptime > 1000000U) {
+            return MSP_RESULT_ERROR;
+        }
+        channels[i].rate = rate;
+        const uint32_t step = rate * targetPidLooptime;
+        if (1000000U % step == 0) {
+            channels[i].divider = 1000000U / step;
+        }
+    }
+    memcpy(stream.channels, channels, sizeof(channels));
+    stream.port = enabled ? port : SERIAL_PORT_NONE;
+    stream.descriptor = descriptor;
+    stream.lastUs = micros();
+    stream.dropped = 0;
+    return MSP_RESULT_ACK;
+}
+
+void mspStreamUpdate(uint32_t nowUs)
+{
+    if (stream.port == SERIAL_PORT_NONE) {
+        return;
+    }
+    const uint32_t elapsed = nowUs - stream.lastUs;
+    stream.lastUs = nowUs;
+    for (unsigned i = 0; i < ARRAYLEN(streamCommands); ++i) {
+        streamChannel_t *channel = &stream.channels[i];
+        if (!channel->rate) {
+            continue;
+        }
+        if (channel->divider) {
+            if (++channel->phase < channel->divider) {
+                continue;
+            }
+            channel->phase = 0;
+        } else {
+            // Fractional PID periods: keep residual time, never replay missed frames.
+            channel->phase += MIN(elapsed, 1000000U) * channel->rate;
+            if (channel->phase < 1000000U) {
+                continue;
+            }
+            channel->phase %= 1000000U;
+        }
+
+        // Largest payloads here are RC (up to 18 channels) and STATUS (<=39 bytes).
+        uint8_t payload[64];
+        sbuf_t dst;
+        sbufInit(&dst, payload, ARRAYEND(payload));
+        const uint8_t cmd = streamCommands[i];
+        const bool encoded = cmd == MSP_ANALOG
+            ? mspCommonProcessOutCommand(cmd, &dst, NULL)
+            : mspProcessOutCommand(stream.descriptor, cmd, &dst);
+        if (!encoded || mspSerialPush(stream.port, cmd, payload, sbufPtr(&dst) - payload,
+                                      MSP_DIRECTION_REPLY, MSP_V1) <= 0) {
+            stream.dropped++;
+        }
+    }
+}
+
 static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t cmdMSP, sbuf_t *src)
 {
     uint32_t i;
     uint8_t value;
     const unsigned int dataSize = sbufBytesRemaining(src);
     switch (cmdMSP) {
+    case MSP2_BETAFLIGHT_SET_STREAM_CONFIG:
+        return configureStream(srcDesc, src);
     case MSP_SELECT_SETTING:
         value = sbufReadU8(src);
         if ((value & RATEPROFILE_MASK) == 0) {

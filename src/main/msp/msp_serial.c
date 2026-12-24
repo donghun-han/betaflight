@@ -96,6 +96,20 @@ void mspSerialReleasePortIfAllocated(serialPort_t *serialPort)
     }
 }
 
+serialPortIdentifier_e mspSerialUartForDescriptor(mspDescriptor_t descriptor)
+{
+    for (int i = 0; i < MAX_MSP_PORT_COUNT; ++i) {
+        const mspPort_t *msp = &mspPorts[i];
+        if (msp->port && msp->descriptor == descriptor) {
+            const serialPortIdentifier_e id = msp->port->identifier;
+            if ((id >= SERIAL_PORT_USART1 && id <= SERIAL_PORT_USART_MAX) || id == SERIAL_PORT_LPUART1) {
+                return id;
+            }
+        }
+    }
+    return SERIAL_PORT_NONE;
+}
+
 mspDescriptor_t getMspSerialPortDescriptor(const uint8_t portIdentifier)
 {
     for (uint8_t portIndex = 0; portIndex < MAX_MSP_PORT_COUNT; portIndex++) {

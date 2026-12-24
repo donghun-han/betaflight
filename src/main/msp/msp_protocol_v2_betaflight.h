@@ -30,6 +30,9 @@
 #define MSP2_SET_LED_STRIP_CONFIG_VALUES    0x3009
 #define MSP2_SENSOR_CONFIG_ACTIVE           0x300A
 
+// Local extension. Telemetry still uses standard MSPv1 replies.
+#define MSP2_BETAFLIGHT_SET_STREAM_CONFIG  0x30F0
+
 // MSP2_SET_TEXT and MSP2_GET_TEXT variable types
 #define MSP2TEXT_PILOT_NAME                      1
 #define MSP2TEXT_CRAFT_NAME                      2

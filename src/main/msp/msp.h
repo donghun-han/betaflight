@@ -66,4 +66,5 @@ void mspInit(void);
 mspResult_e mspFcProcessCommand(mspDescriptor_t srcDesc, mspPacket_t *cmd, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn);
 void mspFcProcessReply(mspPacket_t *reply);
 
+void mspStreamUpdate(uint32_t nowUs);
 mspDescriptor_t mspDescriptorAlloc(void);
