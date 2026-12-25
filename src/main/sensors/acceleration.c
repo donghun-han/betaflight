@@ -127,6 +127,16 @@ void accUpdate(timeUs_t currentTimeUs)
 
     applyAccelerationTrims(accelerationRuntime.accelerationTrims);
 
+#ifdef USE_BLACKBOX
+    // Run the original LPF on the same sample without changing the flight path.
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; ++axis) {
+        const float input = acc.accADC[axis];
+        acc.accUnfilt[axis] = input;
+        acc.accSmooth[axis] = accelerationRuntime.accLpfCutHz
+            ? pt2FilterApply(&accelerationRuntime.lpfOnly[axis], input) : input;
+    }
+#endif
+
 #if defined(USE_RPM_FILTER) && defined(USE_DSHOT_TELEMETRY)
     applyAccRpmNotches();
 #endif

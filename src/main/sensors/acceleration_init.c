@@ -379,6 +379,9 @@ void accInitFilters(void)
         const float k = pt2FilterGain(accelerationRuntime.accLpfCutHz, 1.0f / acc.sampleRateHz);
         for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
             pt2FilterInit(&accelerationRuntime.accFilter[axis], k);
+#ifdef USE_BLACKBOX
+            pt2FilterInit(&accelerationRuntime.lpfOnly[axis], k);
+#endif
         }
     }
 }

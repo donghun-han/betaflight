@@ -55,6 +55,10 @@ typedef struct acc_s {
     accDev_t dev;
     uint16_t sampleRateHz;
     float accADC[XYZ_AXIS_COUNT];
+#ifdef USE_BLACKBOX
+    float accUnfilt[XYZ_AXIS_COUNT];
+    float accSmooth[XYZ_AXIS_COUNT];
+#endif
     bool isAccelUpdatedAtLeastOnce;
 } acc_t;
 
