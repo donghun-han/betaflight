@@ -2630,8 +2630,13 @@ static void mspFcDataFlashReadCommand(sbuf_t *dst, sbuf_t *src)
 }
 #endif
 
-// Wire order: enable (u8), then five little-endian rates in Hz (u16).
-static const uint8_t streamCommands[] = { MSP_RAW_IMU, MSP_MOTOR, MSP_RC, MSP_ANALOG, MSP_STATUS };
+// 0x30F0 wire order: two little-endian uint16 rates in Hz.
+typedef enum {
+    STREAM_FEEDBACK,
+    STREAM_MONITORING,
+    STREAM_GROUP_COUNT
+} streamGroup_e;
+
 typedef struct {
     uint16_t rate;
     uint16_t divider;
@@ -2640,11 +2645,8 @@ typedef struct {
 
 static struct {
     serialPortIdentifier_e port;
-    mspDescriptor_t descriptor;
-    bool grouped;
-    uint16_t sequence[2];
-    bool timestampImu;
-    streamChannel_t channels[ARRAYLEN(streamCommands)];
+    uint16_t sequence[STREAM_GROUP_COUNT];
+    streamChannel_t channels[STREAM_GROUP_COUNT];
     uint32_t lastUs;
     uint32_t dropped;
 } stream = { .port = SERIAL_PORT_NONE };
@@ -2652,61 +2654,46 @@ static struct {
 static mspResult_e configureStream(mspDescriptor_t descriptor, sbuf_t *src)
 {
     const serialPortIdentifier_e port = mspSerialUartForDescriptor(descriptor);
-    if (port == SERIAL_PORT_NONE || sbufBytesRemaining(src) != 1 + 2 * ARRAYLEN(streamCommands)
+    if (port == SERIAL_PORT_NONE || sbufBytesRemaining(src) != 2 * STREAM_GROUP_COUNT
         || (stream.port != SERIAL_PORT_NONE && stream.port != port)) {
         return MSP_RESULT_ERROR;
     }
-    const uint8_t enabled = sbufReadU8(src);
-    // Mode 1 retains the legacy 18-byte IMU. Mode 2 requires a timestamp source.
-    if (enabled > 3 || (enabled && !targetPidLooptime)
-        || (enabled == 2 && (!gyro.rawSensorDev || !gyro.rawSensorDev->sampleTimeValid))) {
-        return MSP_RESULT_ERROR;
-    }
-    // Validate the entire request before replacing a running schedule.
-    streamChannel_t channels[ARRAYLEN(streamCommands)] = {0};
-    for (unsigned i = 0; i < ARRAYLEN(streamCommands); ++i) {
+    // Validate both rates before replacing a running schedule.
+    streamChannel_t channels[STREAM_GROUP_COUNT] = {0};
+    bool enabled = false;
+    for (unsigned i = 0; i < STREAM_GROUP_COUNT; ++i) {
         const uint16_t rate = sbufReadU16(src);
-        if (!enabled || !rate) {
+        if (!rate) {
             continue;
         }
-        if (rate > 1000 || rate * targetPidLooptime > 1000000U) {
+        if (!targetPidLooptime || rate > 1000 || rate * targetPidLooptime > 1000000U) {
             return MSP_RESULT_ERROR;
         }
+        enabled = true;
         channels[i].rate = rate;
         const uint32_t step = rate * targetPidLooptime;
         if (1000000U % step == 0) {
             channels[i].divider = 1000000U / step;
         }
     }
-    // Group the existing IMU/motor and RC/analog/status rate slots.
-    if (enabled == 3) {
-        if (channels[0].rate != channels[1].rate || channels[2].rate != channels[3].rate
-            || channels[2].rate != channels[4].rate) {
-            return MSP_RESULT_ERROR;
-        }
-        channels[1].rate = channels[3].rate = channels[4].rate = 0;
-    }
-    stream.grouped = enabled == 3;
     memset(stream.sequence, 0, sizeof(stream.sequence));
     memcpy(stream.channels, channels, sizeof(channels));
-    stream.timestampImu = enabled == 2;
     stream.port = enabled ? port : SERIAL_PORT_NONE;
-    stream.descriptor = descriptor;
     stream.lastUs = micros();
     stream.dropped = 0;
     return MSP_RESULT_ACK;
 }
 
 // Both groups use taskMainPidLoop's timestamp, including when due together.
-static void pushPidFrame(bool fast, uint32_t pidUs)
+static void pushPidFrame(streamGroup_e group, uint32_t pidUs)
 {
-    uint8_t payload[48]; // slow: 7-byte prefix, count, 18 channels, voltage, armed
+    uint8_t payload[48]; // monitoring: 7-byte prefix, count, 18 channels, voltage, armed
     sbuf_t dst;
     sbufInit(&dst, payload, ARRAYEND(payload));
     sbufWriteU8(&dst, 1);
-    sbufWriteU16(&dst, stream.sequence[fast ? 0 : 1]++);
+    sbufWriteU16(&dst, stream.sequence[group]++);
     sbufWriteU32(&dst, pidUs);
-    if (fast) {
+    if (group == STREAM_FEEDBACK) {
         for (unsigned i = 0; i < 3; ++i) {
 #ifdef USE_ACC
             sbufWriteU16(&dst, lrintf(acc.accADC[i]));
@@ -2747,7 +2734,7 @@ static void pushPidFrame(bool fast, uint32_t pidUs)
         sbufWriteU16(&dst, getBatteryVoltage());
         sbufWriteU8(&dst, ARMING_FLAG(ARMED) ? 1 : 0);
     }
-    if (mspSerialPush(stream.port, fast ? MSP2_BETAFLIGHT_PID_FAST : MSP2_BETAFLIGHT_PID_SLOW,
+    if (mspSerialPush(stream.port, group == STREAM_FEEDBACK ? MSP2_BETAFLIGHT_PID_FEEDBACK : MSP2_BETAFLIGHT_PID_MONITORING,
                       payload, sbufPtr(&dst) - payload, MSP_DIRECTION_REPLY, MSP_V2_NATIVE) <= 0) {
         stream.dropped++;
     }
@@ -2760,7 +2747,7 @@ void mspStreamUpdate(uint32_t nowUs)
     }
     const uint32_t elapsed = nowUs - stream.lastUs;
     stream.lastUs = nowUs;
-    for (unsigned i = 0; i < ARRAYLEN(streamCommands); ++i) {
+    for (unsigned i = 0; i < STREAM_GROUP_COUNT; ++i) {
         streamChannel_t *channel = &stream.channels[i];
         if (!channel->rate) {
             continue;
@@ -2779,26 +2766,7 @@ void mspStreamUpdate(uint32_t nowUs)
             channel->phase %= 1000000U;
         }
 
-        if (stream.grouped) {
-            pushPidFrame(streamCommands[i] == MSP_RAW_IMU, nowUs);
-            continue;
-        }
-
-        // Largest payloads here are RC (up to 18 channels) and STATUS (<=39 bytes).
-        uint8_t payload[64];
-        sbuf_t dst;
-        sbufInit(&dst, payload, ARRAYEND(payload));
-        const uint8_t cmd = streamCommands[i];
-        const bool encoded = cmd == MSP_ANALOG
-            ? mspCommonProcessOutCommand(cmd, &dst, NULL)
-            : mspProcessOutCommand(stream.descriptor, cmd, &dst);
-        if (encoded && stream.timestampImu && cmd == MSP_RAW_IMU) {
-            sbufWriteU32(&dst, gyro.filteredSampleUs);
-        }
-        if (!encoded || mspSerialPush(stream.port, cmd, payload, sbufPtr(&dst) - payload,
-                                      MSP_DIRECTION_REPLY, MSP_V1) <= 0) {
-            stream.dropped++;
-        }
+        pushPidFrame((streamGroup_e)i, nowUs);
     }
 }
 

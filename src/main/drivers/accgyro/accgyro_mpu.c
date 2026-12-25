@@ -128,7 +128,6 @@ busStatus_e mpuIntCallback(uint32_t arg)
         gyro->gyroDmaMaxDuration = gyroDmaDuration;
     }
 
-    gyro->completedSampleUs = gyro->transferStartUs;
     gyro->dataReady = true;
 
     return BUS_READY;
@@ -149,7 +148,6 @@ static void mpuIntExtiHandler(extiCallbackRec_t *cb)
     gyro->gyroLastEXTI = nowCycles;
 
     if (gyro->gyroModeSPI == GYRO_EXTI_INT_DMA) {
-        gyro->transferStartUs = microsISR();
         spiSequence(&gyro->dev, gyro->segments);
     }
 
@@ -308,9 +306,6 @@ bool mpuGyroReadSPI(gyroDev_t *gyro)
         segments[0].u.buffers.txData = gyro->dev.txBuf;
         segments[0].u.buffers.rxData = &gyro->dev.rxBuf[1];
 
-        // Without DMA the sample is acquired by this synchronous SPI read.
-        gyro->sampleUs = micros();
-        gyro->sampleTimeValid = true;
         spiSequence(&gyro->dev, &segments[0]);
 
         // Wait for completion
@@ -324,9 +319,6 @@ bool mpuGyroReadSPI(gyroDev_t *gyro)
 
     case GYRO_EXTI_INT_DMA:
     {
-        // The newest interrupt may still be transferring the next sample.
-        gyro->sampleUs = gyro->completedSampleUs;
-        gyro->sampleTimeValid |= gyro->dataReady;
         // Acc and gyro data may not be continuous (MPU6xxx has temperature in between)
         const uint8_t gyroDataIndex = ((gyro->gyroDataReg - gyro->accDataReg) >> 1) + 1;
 

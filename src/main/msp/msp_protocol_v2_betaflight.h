@@ -30,11 +30,11 @@
 #define MSP2_SET_LED_STRIP_CONFIG_VALUES    0x3009
 #define MSP2_SENSOR_CONFIG_ACTIVE           0x300A
 
-// Local extension. Telemetry still uses standard MSPv1 replies.
+// Local MSPv2 extensions for grouped telemetry and clock exchange.
 #define MSP2_BETAFLIGHT_SET_STREAM_CONFIG  0x30F0
 #define MSP2_BETAFLIGHT_CLOCK_SYNC         0x30F2
-#define MSP2_BETAFLIGHT_PID_FAST           0x30F3
-#define MSP2_BETAFLIGHT_PID_SLOW           0x30F4
+#define MSP2_BETAFLIGHT_PID_FEEDBACK       0x30F3
+#define MSP2_BETAFLIGHT_PID_MONITORING     0x30F4
 
 // MSP2_SET_TEXT and MSP2_GET_TEXT variable types
 #define MSP2TEXT_PILOT_NAME                      1
